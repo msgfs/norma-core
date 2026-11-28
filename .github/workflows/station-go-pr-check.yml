@@ -1,0 +1,66 @@
+name: Station Go PR Check
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/station-go-pr-check.yml"
+      - "**/*.go"
+      - "**/go.mod"
+      - "**/go.sum"
+      - "go.work"
+      - "go.work.sum"
+  # Direct pushes to the base branches get the same check as pull requests.
+  push:
+    branches: [dev, main]
+    paths:
+      - ".github/workflows/station-go-pr-check.yml"
+      - "**/*.go"
+      - "**/go.mod"
+      - "**/go.sum"
+      - "go.work"
+      - "go.work.sum"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-pr-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The Go suites have never run in CI, so failures here are pre-existing.
+  # Advisory until they are green on dev: remove continue-on-error to block.
+  vet-and-test:
+    name: Vet and test (every module in the workspace)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          # The cache is keyed on one go.sum, and the workspace has several.
+          cache: false
+
+      # `make checks` and `make tests` only cover the root module; this walks
+      # every module go.work lists, and keeps going after a failure so that all
+      # of them are reported.
+      - name: Vet and test every module in the workspace
+        run: |
+          status=0
+          while read -r module; do
+            echo "::group::$module"
+            if (cd "$module" && go vet ./... && go test ./...); then
+              echo "::endgroup::"
+            else
+              echo "::endgroup::"
+              echo "::error::$module failed go vet or go test"
+              status=1
+            fi
+          done < <(go work edit -json | jq -r '.Use[] | (.DiskPath // .)')
+          exit "$status"
